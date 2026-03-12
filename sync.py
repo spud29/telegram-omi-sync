@@ -24,11 +24,7 @@ from telethon.tl.types import User
 # Config
 # ---------------------------------------------------------------------------
 
-CONTACTS = [
-    "Spastic Squid",
-    "Camrynn Marcos",
-    "Jason Budnick",
-]
+CONTACTS = [c.strip() for c in os.environ.get("TELEGRAM_CONTACTS", "").split(",") if c.strip()]
 
 OMI_ENDPOINT = "https://api.omi.me/v1/dev/user/conversations/from-segments"
 MAX_SEGMENTS = 500
@@ -180,12 +176,12 @@ def push_to_omi(
     for attempt in range(1, 4):
         try:
             resp = requests.post(
-        OMI_ENDPOINT,
-        params={"uid": os.environ["OMI_USER_ID"]},
-        json=payload,
-        headers=headers,
-        timeout=90,
-    )
+                OMI_ENDPOINT,
+                params={"uid": os.environ["OMI_USER_ID"]},
+                json=payload,
+                headers=headers,
+                timeout=90,
+            )
             if resp.ok:
                 print(f"  [omi] Created conversation: {title} -> {resp.json()}")
                 return True
@@ -242,7 +238,7 @@ async def run(backfill_days: int | None) -> None:
 
     contacts = await resolve_contacts(client)
     if not contacts:
-        print("[error] No contacts matched. Check CONTACTS list in sync.py.")
+        print("[error] No contacts matched. Check TELEGRAM_CONTACTS in your .env file.")
         await client.disconnect()
         return
 
@@ -282,7 +278,7 @@ def main() -> None:
     load_dotenv(os.path.join(SCRIPT_DIR, ".env"))
 
     # Validate required env vars
-    required = ["TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_PHONE", "OMI_API_KEY", "OMI_USER_ID"]
+    required = ["TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_PHONE", "TELEGRAM_CONTACTS", "OMI_API_KEY", "OMI_USER_ID"]
     missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"[error] Missing environment variables: {missing}")
