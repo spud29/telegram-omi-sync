@@ -13,6 +13,8 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 
+import time
+
 import requests
 from dotenv import load_dotenv
 from telethon import TelegramClient
@@ -114,7 +116,7 @@ async def fetch_messages(
 # ---------------------------------------------------------------------------
 
 
-def messages_to_segments(messages: list[dict]) -> list[dict]:
+def messages_to_segments(messages: list[dict], contact_name: str) -> list[dict]:
     """Convert raw message dicts into Omi transcript segments.
     start/end are float seconds offset from the first message."""
 
@@ -122,13 +124,23 @@ def messages_to_segments(messages: list[dict]) -> list[dict]:
         return []
 
     origin = messages[0]["date"]
-    segments = []
+    segments = [
+        {
+            "text": f"[Telegram message thread with {contact_name}]",
+            "speaker": "SPEAKER_00",
+            "speaker_id": 0,
+            "is_user": True,
+            "start": 0.0,
+            "end": 1.0,
+        }
+    ]
     for msg in messages:
-        offset = (msg["date"] - origin).total_seconds()
+        offset = (msg["date"] - origin).total_seconds() + 1.0
         segments.append(
             {
                 "text": msg["text"],
                 "speaker": "SPEAKER_00" if msg["from_me"] else "SPEAKER_01",
+                "speaker_id": 0 if msg["from_me"] else 1,
                 "is_user": msg["from_me"],
                 "start": offset,
                 "end": offset + 1.0,  # nominal 1-second duration per message
@@ -147,9 +159,9 @@ def push_to_omi(
 ) -> bool:
     """POST a single conversation to the Omi API. Returns True on success."""
 
-    title = contact_name
+    title = f"Telegram - {contact_name}"
     if part is not None and total_parts is not None and total_parts > 1:
-        title = f"{contact_name} - Part {part} of {total_parts}"
+        title = f"Telegram - {contact_name} - Part {part} of {total_parts}"
 
     payload = {
         "started_at": started_at.isoformat(),
@@ -165,13 +177,29 @@ def push_to_omi(
         "Content-Type": "application/json",
     }
 
-    resp = requests.post(OMI_ENDPOINT, json=payload, headers=headers, timeout=30)
-    if resp.ok:
-        print(f"  [omi] Created conversation: {title}")
-        return True
-    else:
-        print(f"  [omi] FAILED ({resp.status_code}): {resp.text}")
-        return False
+    for attempt in range(1, 4):
+        try:
+            resp = requests.post(
+        OMI_ENDPOINT,
+        params={"uid": os.environ["OMI_USER_ID"]},
+        json=payload,
+        headers=headers,
+        timeout=90,
+    )
+            if resp.ok:
+                print(f"  [omi] Created conversation: {title} -> {resp.json()}")
+                return True
+            else:
+                print(f"  [omi] FAILED ({resp.status_code}): {resp.text}")
+                return False
+        except requests.exceptions.Timeout:
+            if attempt < 3:
+                wait = 2 ** attempt
+                print(f"  [omi] Timeout on attempt {attempt}, retrying in {wait}s...")
+                time.sleep(wait)
+            else:
+                print(f"  [omi] Timeout after 3 attempts, skipping: {title}")
+                return False
 
 
 def sync_contact_day(
@@ -183,7 +211,7 @@ def sync_contact_day(
         print(f"  [omi] No messages for {contact_name}, skipping.")
         return
 
-    segments = messages_to_segments(messages)
+    segments = messages_to_segments(messages, contact_name)
     started_at = messages[0]["date"]
     finished_at = messages[-1]["date"]
 
@@ -254,7 +282,7 @@ def main() -> None:
     load_dotenv(os.path.join(SCRIPT_DIR, ".env"))
 
     # Validate required env vars
-    required = ["TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_PHONE", "OMI_API_KEY"]
+    required = ["TELEGRAM_API_ID", "TELEGRAM_API_HASH", "TELEGRAM_PHONE", "OMI_API_KEY", "OMI_USER_ID"]
     missing = [v for v in required if not os.environ.get(v)]
     if missing:
         print(f"[error] Missing environment variables: {missing}")
